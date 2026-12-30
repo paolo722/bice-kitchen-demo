@@ -132,7 +132,7 @@ document.getElementById('replayBtn').onclick = async () => {
   renderBoard();
   const liveText = document.getElementById('liveText');
   liveText.innerHTML = '';
-  setStatus('Replaying Raffaele\\'s order...', true);
+  setStatus("Replaying Raffaele's order...", true);
   for (const line of RAFFAELE_LINES) {
     await new Promise(r => setTimeout(r, 850));
     const result = parseLine(line);
