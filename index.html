@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --foreground: #1a1a1a; --muted-foreground: #6b6b6b; --accent: #d4453a;
+    --border: #e2e2e2; --card: #fafafa;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; color: var(--foreground); margin: 0; padding: 24px; background: #fff; }
+  h1 { font-size: 20px; font-weight: 700; margin: 0 0 4px 0; }
+  .sub { color: var(--muted-foreground); font-size: 13px; margin-bottom: 16px; max-width: 700px; }
+  .controls { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  button {
+    background: var(--accent); color: #fff; border: none; border-radius: 8px;
+    padding: 10px 18px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: #fff; color: var(--foreground); border: 1.5px solid var(--border); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .layout { display: flex; gap: 16px; flex-wrap: wrap; }
+  .panel {
+    flex: 1; min-width: 300px; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; background: var(--card);
+  }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted-foreground); margin: 0 0 10px 0; }
+  .live-text { font-size: 13.5px; line-height: 1.6; min-height: 60px; color: var(--muted-foreground); }
+  .live-text .heard { color: var(--foreground); }
+  .ticket-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 12px; border-radius: 6px; margin-bottom: 7px;
+    background: #fff; border: 1px solid var(--border); font-size: 14px;
+  }
+  .ticket-row .count { font-weight: 800; font-size: 17px; min-width: 28px; text-align: center; color: var(--accent); }
+  .ticket-row .dish { flex: 1; margin-left: 10px; }
+  .ticket-row .mods { font-size: 11.5px; color: var(--muted-foreground); display: block; margin-top: 2px; }
+  .empty { color: var(--muted-foreground); font-size: 13px; font-style: italic; }
+  .status { font-size: 11.5px; color: var(--muted-foreground); margin-top: 10px; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); margin-right: 5px; }
+  .dot.live { background: #e34848; animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+</style>
+</head>
+<body>
+  <h1>🍝 Kitchen Order Aggregator — Live Demo</h1>
+  <div class="sub">Built from Raffaele's actual Plaud recording (Dec 30). Listens to spoken orders, pulls out dish + quantity + modifiers, and keeps a running tally board — so he never re-counts the same tickets twice.</div>
+
+  <div class="controls">
+    <button id="replayBtn">▶ Replay Raffaele's Actual Order</button>
+    <button id="micBtn" class="secondary">🎤 Try It Live (mic)</button>
+    <button id="resetBtn" class="secondary">Reset Board</button>
+  </div>
+
+  <div class="layout">
+    <div class="panel">
+      <h2><span class="dot" id="statusDot"></span>Spoken Input</h2>
+      <div class="live-text" id="liveText">Click "Replay" to hear Raffaele's actual order get parsed line by line.</div>
+      <div class="status" id="statusLine">Idle</div>
+    </div>
+    <div class="panel">
+      <h2>Live Kitchen Ticket Board</h2>
+      <div id="board"><div class="empty">No orders called yet.</div></div>
+    </div>
+  </div>
+
+<script>
+const DISHES = ["pappardelle","tagliatelle","tagliolini bolognese","tagliolini","veal chop medium","veal chop"];
+const MODIFIERS = ["no tomatoes","no tomato","add mushrooms","add mushroom","no mushroom","add garlic","sub tagliolini"];
+
+// Raffaele's real transcript, split into spoken "lines" the way he'd call them
+const RAFFAELE_LINES = [
+  "table number twelve",
+  "four pappardelle",
+  "five tagliolini bolognese",
+  "three pappardelle",
+  "give me a veal chop medium",
+  "give me a veal chop medium no mushroom",
+  "give me a pappardelle add garlic",
+  "give me a pappardelle sub tagliolini with mushroom"
+];
+
+let board = {}; // key: dish, value: {count, mods:Set}
+
+function renderBoard() {
+  const el = document.getElementById('board');
+  const keys = Object.keys(board);
+  if (!keys.length) { el.innerHTML = '<div class="empty">No orders called yet.</div>'; return; }
+  el.innerHTML = keys.map(k => {
+    const row = board[k];
+    const mods = [...row.mods];
+    return `<div class="ticket-row">
+      <span class="count">${row.count}</span>
+      <span class="dish">${k}${mods.length ? `<span class="mods">${mods.join(' &middot; ')}</span>` : ''}</span>
+    </div>`;
+  }).join('');
+}
+
+function parseLine(line) {
+  const lower = line.toLowerCase();
+  let qty = 1;
+  const numWords = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10};
+  const numMatch = lower.match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/);
+  if (numMatch) qty = numWords[numMatch[1]] || parseInt(numMatch[1]) || 1;
+
+  let dish = DISHES.find(d => lower.includes(d));
+  if (!dish) return null; // e.g. "table number twelve" has no dish, skip
+
+  const mods = MODIFIERS.filter(m => lower.includes(m));
+
+  if (!board[dish]) board[dish] = {count: 0, mods: new Set()};
+  board[dish].count += qty;
+  mods.forEach(m => board[dish].mods.add(m));
+  renderBoard();
+  return {dish, qty, mods};
+}
+
+function setStatus(text, live) {
+  document.getElementById('statusLine').textContent = text;
+  document.getElementById('statusDot').className = 'dot' + (live ? ' live' : '');
+}
+
+document.getElementById('resetBtn').onclick = () => {
+  board = {};
+  renderBoard();
+  document.getElementById('liveText').innerHTML = 'Board reset.';
+  setStatus('Idle', false);
+};
+
+document.getElementById('replayBtn').onclick = async () => {
+  board = {};
+  renderBoard();
+  const liveText = document.getElementById('liveText');
+  liveText.innerHTML = '';
+  setStatus('Replaying Raffaele\\'s order...', true);
+  for (const line of RAFFAELE_LINES) {
+    await new Promise(r => setTimeout(r, 850));
+    const result = parseLine(line);
+    const tag = result ? `→ parsed ${result.qty}x ${result.dish}${result.mods.length ? ' ('+result.mods.join(', ')+')' : ''}` : '→ (no dish detected, ignored)';
+    liveText.innerHTML += `<div><span class="heard">"${line}"</span><br><span style="color:var(--accent);font-size:11px;">${tag}</span></div><br>`;
+    liveText.scrollTop = liveText.scrollHeight;
+  }
+  setStatus('Done — board is live and ready for the chef to repeat.', false);
+};
+
+// Real mic support via Web Speech API (works in Chrome-based browsers)
+let recognition = null;
+let listening = false;
+document.getElementById('micBtn').onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    document.getElementById('liveText').innerHTML = 'Mic input needs Chrome/Edge with microphone permission — not supported in this preview frame. Use "Replay" to see it work on real data instead.';
+    return;
+  }
+  if (listening) {
+    recognition.stop();
+    return;
+  }
+  recognition = new SR();
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.onstart = () => { listening = true; setStatus('Listening live...', true); document.getElementById('micBtn').textContent = '⏹ Stop Listening'; };
+  recognition.onend = () => { listening = false; setStatus('Stopped.', false); document.getElementById('micBtn').textContent = '🎤 Try It Live (mic)'; };
+  recognition.onresult = (e) => {
+    const line = e.results[e.results.length-1][0].transcript;
+    const result = parseLine(line);
+    const liveText = document.getElementById('liveText');
+    const tag = result ? `→ parsed ${result.qty}x ${result.dish}` : '→ (no dish detected)';
+    liveText.innerHTML += `<div><span class="heard">"${line}"</span><br><span style="color:var(--accent);font-size:11px;">${tag}</span></div><br>`;
+  };
+  recognition.start();
+};
+</script>
+</body>
+</html>
